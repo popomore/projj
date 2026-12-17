@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::Path;
 use std::process::Command;
 
@@ -19,14 +20,23 @@ impl RepoInfo {
     }
 }
 
+fn clone_command(url: &str, target: &Path, git_args: &[OsString]) -> Command {
+    let mut command = Command::new("git");
+    command
+        .args(["clone", "--progress"])
+        .args(git_args)
+        .arg(url)
+        .arg(target);
+    command
+}
+
 /// Clone a remote git repository with progress output (indented).
-pub fn clone_remote(url: &str, target: &Path) -> Result<()> {
+pub fn clone_remote(url: &str, target: &Path, git_args: &[OsString]) -> Result<()> {
     eprintln!("📥 Cloning {url}");
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let mut child = Command::new("git")
-        .args(["clone", "--progress", url, &target.to_string_lossy()])
+    let mut child = clone_command(url, target, git_args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -442,6 +452,37 @@ mod tests {
     }
 
     #[test]
+    fn test_clone_command_keeps_argument_order() {
+        let url = "https://github.com/owner/repo.git";
+        let target = Path::new("target with spaces");
+        let git_args = [
+            "--depth",
+            "1",
+            "--single-branch",
+            "-c",
+            "user.name=Jane Doe",
+        ]
+        .map(OsString::from);
+
+        let command = clone_command(url, target, &git_args);
+        assert_eq!(command.get_program(), "git");
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [
+                "clone",
+                "--progress",
+                "--depth",
+                "1",
+                "--single-branch",
+                "-c",
+                "user.name=Jane Doe",
+                url,
+                "target with spaces",
+            ]
+        );
+    }
+
+    #[test]
     fn test_clone_remote_progress_visible() {
         // Verify that clone_remote works end-to-end using a local bare repo.
         // The byte-streaming logic is transport-agnostic, so this covers both
@@ -486,7 +527,7 @@ mod tests {
             .unwrap();
 
         let target = tmp.path().join("cloned");
-        clone_remote(src.to_str().unwrap(), &target).unwrap();
+        clone_remote(src.to_str().unwrap(), &target, &[]).unwrap();
 
         assert!(target.join("file.txt").exists());
         assert_eq!(

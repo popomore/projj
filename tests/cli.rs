@@ -323,6 +323,85 @@ fn test_add_existing_repo() {
         .stderr(predicate::str::contains("already exists"));
 }
 
+// ── projj add (clone) ──
+
+#[test]
+fn test_add_shallow_clone_runs_post_add_hook() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("source repo");
+    fs::create_dir(&src).unwrap();
+    let git = || {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(&src)
+            .env("GIT_CONFIG_GLOBAL", tmp.path().join("empty-gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        cmd
+    };
+    git().arg("init").assert().success();
+    for message in ["first commit", "second commit"] {
+        git()
+            .args([
+                "-c",
+                "user.name=Projj Test",
+                "-c",
+                "user.email=projj@example.invalid",
+                "commit",
+                "--allow-empty",
+                "-m",
+                message,
+            ])
+            .assert()
+            .success();
+    }
+    git()
+        .args(["rev-list", "--count", "HEAD"])
+        .assert()
+        .success()
+        .stdout(predicate::eq("2").trim());
+
+    let base = tmp.path().join("base");
+    let projj_dir = tmp.path().join(".projj");
+    fs::create_dir(&projj_dir).unwrap();
+    fs::write(
+        projj_dir.join("config.toml"),
+        format!(
+            r#"base = "{}"
+
+[[hooks]]
+event = "post_add"
+tasks = ["git rev-list --count HEAD > post-add-count"]
+"#,
+            toml_path(&base)
+        ),
+    )
+    .unwrap();
+
+    // Projj keeps the URL's host/owner/repo layout; Git rewrites the transport
+    // for this process only. file:// makes Git honor --depth for a local source.
+    let url = "https://example.invalid/owner/repo.git";
+    let prefix = if cfg!(windows) { "file:///" } else { "file://" };
+    let rewrite = format!("url.{prefix}{}.insteadOf", toml_path(&src));
+    projj_cmd(tmp.path())
+        .env("GIT_CONFIG_GLOBAL", tmp.path().join("empty-gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", rewrite)
+        .env("GIT_CONFIG_VALUE_0", url)
+        .args(["add", url, "--", "--depth", "1"])
+        .assert()
+        .success();
+
+    let target = base.join("example.invalid/owner/repo");
+    git()
+        .current_dir(&target)
+        .args(["rev-list", "--count", "HEAD"])
+        .assert()
+        .success()
+        .stdout(predicate::eq("1").trim());
+    let hook_count = fs::read_to_string(target.join("post-add-count")).unwrap();
+    assert_eq!(hook_count.trim(), "1");
+}
+
 // ── projj add (local move) ──
 
 #[cfg(unix)]
@@ -366,6 +445,17 @@ fn test_add_local_repo() {
         toml_path(base.path())
     );
     fs::write(projj_dir.join("config.toml"), config_content).unwrap();
+
+    projj_cmd(home.path())
+        .arg("add")
+        .arg(&repo_dir)
+        .args(["--", "--depth", "1"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "Arguments after -- are only supported when cloning",
+        ));
+    assert!(repo_dir.exists());
 
     projj_cmd(home.path())
         .args(["add", &repo_dir.to_string_lossy()])
