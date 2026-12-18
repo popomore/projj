@@ -73,7 +73,29 @@ pub fn clone_remote(url: &str, target: &Path, git_args: &[OsString]) -> Result<(
     if !status.success() {
         bail!("git clone failed");
     }
+    if !is_worktree_root(target)? {
+        bail!(
+            "git clone did not create a Git working tree at {}",
+            target.display()
+        );
+    }
     Ok(())
+}
+
+fn is_worktree_root(target: &Path) -> Result<bool> {
+    // Match Projj's discovery rule and allow a .git file from --separate-git-dir.
+    if !target.join(".git").exists() {
+        return Ok(false);
+    }
+    let result = Command::new("git")
+        .current_dir(target)
+        .args(["rev-parse", "--is-inside-work-tree", "--show-prefix"])
+        .output()?;
+    // An empty prefix confirms this is the root, not a subdirectory.
+    Ok(result.status.success()
+        && String::from_utf8_lossy(&result.stdout)
+            .lines()
+            .eq(["true", ""]))
 }
 
 /// Move a local git repository to the target path.

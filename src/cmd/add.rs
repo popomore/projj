@@ -45,6 +45,13 @@ pub fn run(repo_arg: &str, git_args: &[OsString]) -> Result<()> {
         return Ok(());
     }
 
+    if git_args
+        .iter()
+        .any(|arg| arg == "--bare" || arg == "--mirror")
+    {
+        bail!("projj add does not support bare or mirror clones");
+    }
+
     hook::run_hooks(&config, "pre_add", &repo_key, &target)?;
 
     if is_local {

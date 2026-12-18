@@ -327,6 +327,15 @@ fn test_add_existing_repo() {
 
 #[test]
 fn test_add_shallow_clone_runs_post_add_hook() {
+    assert_add_shallow_clone(false);
+}
+
+#[test]
+fn test_add_shallow_clone_with_separate_git_dir() {
+    assert_add_shallow_clone(true);
+}
+
+fn assert_add_shallow_clone(separate_git_dir: bool) {
     let tmp = tempfile::tempdir().unwrap();
     let src = tmp.path().join("source repo");
     fs::create_dir(&src).unwrap();
@@ -381,17 +390,30 @@ tasks = ["git rev-list --count HEAD > post-add-count"]
     let url = "https://example.invalid/owner/repo.git";
     let prefix = if cfg!(windows) { "file:///" } else { "file://" };
     let rewrite = format!("url.{prefix}{}.insteadOf", toml_path(&src));
-    projj_cmd(tmp.path())
-        .env("GIT_CONFIG_GLOBAL", tmp.path().join("empty-gitconfig"))
+    let mut add = projj_cmd(tmp.path());
+    // A Git pre-commit hook can export an index path for its own checkout.
+    add.env_remove("GIT_INDEX_FILE");
+    add.env("GIT_CONFIG_GLOBAL", tmp.path().join("empty-gitconfig"))
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_COUNT", "1")
         .env("GIT_CONFIG_KEY_0", rewrite)
         .env("GIT_CONFIG_VALUE_0", url)
-        .args(["add", url, "--", "--depth", "1"])
-        .assert()
-        .success();
+        .args(["add", url, "--", "--depth", "1"]);
+    if separate_git_dir {
+        add.arg("--separate-git-dir")
+            .arg(tmp.path().join("git data"));
+    }
+    add.assert().success();
 
     let target = base.join("example.invalid/owner/repo");
+    if separate_git_dir {
+        assert!(target.join(".git").is_file());
+    }
+    projj_cmd(tmp.path())
+        .args(["list", "--raw"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("example.invalid/owner/repo"));
     git()
         .current_dir(&target)
         .args(["rev-list", "--count", "HEAD"])
@@ -400,6 +422,81 @@ tasks = ["git rev-list --count HEAD > post-add-count"]
         .stdout(predicate::eq("1").trim());
     let hook_count = fs::read_to_string(target.join("post-add-count")).unwrap();
     assert_eq!(hook_count.trim(), "1");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_add_git_help_success_does_not_run_post_add() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().join("base");
+    let projj_dir = tmp.path().join(".projj");
+    fs::create_dir(&projj_dir).unwrap();
+    fs::write(
+        projj_dir.join("config.toml"),
+        format!(
+            r#"base = "{}"
+
+[[hooks]]
+event = "post_add"
+tasks = ["touch post-add-ran"]
+"#,
+            toml_path(&base)
+        ),
+    )
+    .unwrap();
+
+    // Use Git's real help path with a deterministic viewer that exits zero.
+    let mut help = std::process::Command::new("git");
+    help.args(["clone", "--help"])
+        .env("GIT_MAN_VIEWER", "projj-test")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", tmp.path().join("empty-gitconfig"))
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "man.projj-test.cmd")
+        .env("GIT_CONFIG_VALUE_0", "true");
+    assert!(help.output().unwrap().status.success());
+
+    let mut add = projj_cmd(tmp.path());
+    add.current_dir(tmp.path())
+        .envs(help.get_envs().map(|(key, value)| (key, value.unwrap())))
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .args(["add", "owner/repo", "--", "--help"]);
+    let result = add.output().unwrap();
+    assert!(!tmp.path().join("post-add-ran").exists());
+    assert!(!base.join("github.com/owner/repo").exists());
+    assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!stderr.contains("Added"), "{stderr}");
+    assert!(
+        stderr.contains("did not create a Git working tree"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn test_add_rejects_bare_and_mirror_clones() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().join("base");
+    let projj_dir = tmp.path().join(".projj");
+    fs::create_dir(&projj_dir).unwrap();
+    fs::write(
+        projj_dir.join("config.toml"),
+        format!("base = \"{}\"\n", toml_path(&base)),
+    )
+    .unwrap();
+
+    for flag in ["--bare", "--mirror"] {
+        projj_cmd(tmp.path())
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .args(["add", "owner/repo", "--", flag])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(
+                "does not support bare or mirror clones",
+            ))
+            .stderr(predicate::str::contains("Added").not());
+        assert!(!base.exists());
+    }
 }
 
 // ── projj add (local move) ──

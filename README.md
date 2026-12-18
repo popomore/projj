@@ -101,7 +101,7 @@ projj add popomore/projj -- --depth 1                     # shallow clone
 projj add popomore/projj -- --depth 1 --filter=blob:none  # shallow, blobless clone
 ```
 
-Arguments after `--` are passed to `git clone` in order, before the repository URL and destination. They are not supported when moving a local repository.
+Arguments after `--` are passed to `git clone` in order, before the repository URL and destination. They are not supported when moving a local repository. Bare and mirror clones are not supported because Projj manages working trees.
 
 Runs `post_add` hooks after cloning or moving. Skips hooks if repo already exists.
 
