@@ -1,6 +1,7 @@
+use std::ffi::OsString;
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 
 use crate::config::Config;
 use crate::git;
@@ -25,8 +26,14 @@ fn choose_base(config: &Config) -> Result<PathBuf> {
     }
 }
 
-pub fn run(repo_arg: &str) -> Result<()> {
+pub fn run(repo_arg: &str, git_args: &[OsString]) -> Result<()> {
     let config = Config::load()?;
+    let is_local = repo_arg.starts_with('.') || repo_arg.starts_with('/');
+    if !git_args.is_empty() && (is_local || std::path::Path::new(repo_arg).is_absolute()) {
+        bail!(
+            "Arguments after -- are only supported when cloning, not when importing a local repository"
+        );
+    }
     let info = git::parse_repo(repo_arg, &config.platform)?;
 
     let base = choose_base(&config)?;
@@ -38,14 +45,19 @@ pub fn run(repo_arg: &str) -> Result<()> {
         return Ok(());
     }
 
-    let is_local = repo_arg.starts_with('.') || repo_arg.starts_with('/');
+    if git_args
+        .iter()
+        .any(|arg| arg == "--bare" || arg == "--mirror")
+    {
+        bail!("projj add does not support bare or mirror clones");
+    }
 
     hook::run_hooks(&config, "pre_add", &repo_key, &target)?;
 
     if is_local {
         git::move_local(repo_arg, &target)?;
     } else {
-        git::clone_remote(&info.clone_url, &target)?;
+        git::clone_remote(&info.clone_url, &target, git_args)?;
     }
 
     hook::run_hooks(&config, "post_add", &repo_key, &target)?;

@@ -7,6 +7,8 @@ mod repo_source;
 mod select;
 mod task;
 
+use std::ffi::OsString;
+
 use anyhow::Result;
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
@@ -30,6 +32,9 @@ enum Commands {
     Add {
         /// Repository URL, short form (owner/repo), or local path
         repo: String,
+        /// Arguments passed to git clone (after --; cloning only)
+        #[arg(last = true, value_name = "GIT_ARGS")]
+        git_args: Vec<OsString>,
     },
     /// Find repository
     Find {
@@ -75,7 +80,7 @@ fn main() -> Result<()> {
 
     match cli.command {
         Commands::Init => cmd::init::run()?,
-        Commands::Add { repo } => cmd::add::run(&repo)?,
+        Commands::Add { repo, git_args } => cmd::add::run(&repo, &git_args)?,
         Commands::Find { keyword } => cmd::find::run(keyword.as_deref())?,
         Commands::Remove { keyword } => cmd::remove::run(&keyword)?,
         Commands::Run {
@@ -171,4 +176,43 @@ fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_add_clone_args() {
+        let cli = Cli::try_parse_from([
+            "projj",
+            "add",
+            "owner/repo",
+            "--",
+            "--depth",
+            "1",
+            "--single-branch",
+        ])
+        .unwrap();
+        let Commands::Add { repo, git_args } = cli.command else {
+            panic!("expected add command");
+        };
+        assert_eq!(repo, "owner/repo");
+        assert_eq!(git_args, ["--depth", "1", "--single-branch"]);
+    }
+
+    #[test]
+    fn test_add_without_clone_args() {
+        let cli = Cli::try_parse_from(["projj", "add", "owner/repo"]).unwrap();
+        let Commands::Add { repo, git_args } = cli.command else {
+            panic!("expected add command");
+        };
+        assert_eq!(repo, "owner/repo");
+        assert_eq!(git_args, Vec::<OsString>::new());
+    }
+
+    #[test]
+    fn test_add_clone_args_require_separator() {
+        assert!(Cli::try_parse_from(["projj", "add", "owner/repo", "--depth", "1"]).is_err());
+    }
 }

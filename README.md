@@ -87,7 +87,7 @@ p             # browse all repos with fzf
 
 Initialize configuration. Creates `~/.projj/config.toml`, installs built-in tasks to `~/.projj/tasks/`, and shows a summary of your setup (base directories, repos found, hooks, tasks).
 
-### projj add \<repo\>
+### projj add \<repo\> [-- GIT_ARGS...]
 
 Clone a repo into the conventional directory structure.
 
@@ -97,9 +97,13 @@ projj add git@github.com:popomore/projj.git               # SSH
 projj add https://github.com/popomore/projj               # HTTPS
 projj add ssh://git@git.gitlab.cn:2224/web/cms.git         # SSH with port
 projj add ./local/repo                                     # move local repo
+projj add popomore/projj -- --depth 1                     # shallow clone
+projj add popomore/projj -- --depth 1 --filter=blob:none  # shallow, blobless clone
 ```
 
-Runs `post_add` hooks after cloning. Skips hooks if repo already exists.
+Arguments after `--` are passed to `git clone` in order, before the repository URL and destination. They are not supported when moving a local repository. Bare and mirror clones are not supported because Projj manages working trees.
+
+Runs `post_add` hooks after cloning or moving. Skips hooks if repo already exists.
 
 ### projj find [keyword]
 
